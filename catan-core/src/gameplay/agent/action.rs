@@ -9,7 +9,7 @@ use crate::{
             dev_card::DevCardUsage,
             player::PlayerId,
             resource::ResourceCollection,
-            trade::{BankTrade, PersonalTradeOffer, PublicTradeOffer},
+            trade::{BankTrade, PersonalTradeOffer},
         },
     },
     topology::{Hex, Intersection, Path},
@@ -82,7 +82,6 @@ pub enum PostDiceAction {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum RegularAction {
-    OfferPublicTrade(PublicTradeOffer),
     OfferPersonalTrade(PersonalTradeOffer),
     TradeWithBank(BankTrade),
     Build(Build),

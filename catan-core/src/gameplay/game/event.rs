@@ -99,6 +99,23 @@ pub enum GameEvent {
     Traded {
         player_id: PlayerId,
     },
+    PersonalTradeOffered {
+        from: PlayerId,
+        to: PlayerId,
+        give: ResourceCollection,
+        take: ResourceCollection,
+    },
+    PersonalTradeAnswered {
+        from: PlayerId,
+        to: PlayerId,
+        accepted: bool,
+    },
+    PersonalTradeExecuted {
+        from: PlayerId,
+        to: PlayerId,
+        give: ResourceCollection,
+        take: ResourceCollection,
+    },
     PlayerDiscarded {
         player_id: PlayerId,
         resources: ResourceCollection,

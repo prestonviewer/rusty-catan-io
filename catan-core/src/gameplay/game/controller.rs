@@ -17,7 +17,7 @@ use crate::gameplay::primitives::build::{BuildingError, Establishment};
 use crate::gameplay::primitives::dev_card::{DevCardUsage, UsableDevCard};
 use crate::gameplay::primitives::player::PlayerId;
 use crate::gameplay::primitives::resource::ResourceCollection;
-use crate::gameplay::primitives::trade::{BankTrade, BankTradeKind};
+use crate::gameplay::primitives::trade::{BankTrade, BankTradeKind, PersonalTradeOffer};
 use crate::gameplay::primitives::turn::GameTurn;
 use crate::gameplay::primitives::{PortKind, Tile};
 use crate::gameplay::random::GameRandom;
@@ -67,6 +67,10 @@ pub struct GameRunStats {
     pub player_discards: u64,
     pub robber_moves: u64,
     pub action_rejections: u64,
+    pub personal_trade_offers: u64,
+    pub personal_trade_accepts: u64,
+    pub personal_trade_declines: u64,
+    pub personal_trade_executions: u64,
     pub games_ended: u64,
     pub games_interrupted: u64,
 }
@@ -84,6 +88,15 @@ impl GameRunStats {
             GameEvent::DevCardUsed { .. } => self.dev_cards_used += 1,
             GameEvent::Built { .. } => self.builds += 1,
             GameEvent::Traded { .. } => self.bank_trades += 1,
+            GameEvent::PersonalTradeOffered { .. } => self.personal_trade_offers += 1,
+            GameEvent::PersonalTradeAnswered { accepted, .. } => {
+                if *accepted {
+                    self.personal_trade_accepts += 1;
+                } else {
+                    self.personal_trade_declines += 1;
+                }
+            }
+            GameEvent::PersonalTradeExecuted { .. } => self.personal_trade_executions += 1,
             GameEvent::PlayerDiscarded { .. } => self.player_discards += 1,
             GameEvent::RobberMoved { .. } => self.robber_moves += 1,
             GameEvent::ActionRejected { .. } => self.action_rejections += 1,
@@ -92,6 +105,8 @@ impl GameRunStats {
         }
     }
 }
+
+pub const PERSONAL_TRADE_OFFERS_PER_TURN_CAP: usize = 8;
 
 enum TurnFlow {
     Continue,
@@ -104,6 +119,31 @@ enum TurnFlow {
 enum BankTradeExecutionError {
     MissingPort(PortKind),
     Exchange(BankResourceExchangeError),
+}
+
+#[derive(Debug)]
+enum PersonalTradeError {
+    PeerOutOfRange,
+    SelfPeer,
+    EmptySide,
+    FromShort,
+    TurnCap,
+    Duplicate,
+    TransferFailed,
+}
+
+impl std::fmt::Display for PersonalTradeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PeerOutOfRange => write!(f, "peer out of range"),
+            Self::SelfPeer => write!(f, "peer is self"),
+            Self::EmptySide => write!(f, "give or take is empty"),
+            Self::FromShort => write!(f, "initiator lacks give resources"),
+            Self::TurnCap => write!(f, "per-turn trade cap reached"),
+            Self::Duplicate => write!(f, "duplicate trade in same turn"),
+            Self::TransferFailed => write!(f, "atomic transfer failed"),
+        }
+    }
 }
 
 impl std::fmt::Display for BankTradeExecutionError {
@@ -125,6 +165,7 @@ pub struct GameController {
     max_invalid_actions: Option<u64>,
     stats: GameRunStats,
     random: GameRandom,
+    turn_offers: Vec<PersonalTradeOffer>,
 }
 
 impl GameController {
@@ -151,6 +192,7 @@ impl GameController {
             max_invalid_actions: Some(DEFAULT_MAX_INVALID_ACTIONS),
             stats: GameRunStats::default(),
             random: GameRandom::default(),
+            turn_offers: Vec::new(),
         }
     }
 
@@ -577,6 +619,8 @@ impl GameController {
             .get_mut(current_player)
             .dev_cards_reset_queue();
 
+        self.turn_offers.clear();
+
         self.notify_observers(&GameEvent::TurnStarted {
             player_id: current_player,
             turn_no: self.game.turn.get_turns_played(),
@@ -816,23 +860,18 @@ impl GameController {
                 }
                 TurnFlow::Continue
             }
-            RegularAction::OfferPublicTrade(_) => {
-                log::error!(
-                    "Invalid public trade action by Player#{}: P2P trades not implemented",
-                    current_player
-                );
-                if let Some(flow) = self.record_invalid_action("public_trade") {
-                    return flow;
-                }
-                TurnFlow::Continue
-            }
-            RegularAction::OfferPersonalTrade(_) => {
-                log::error!(
-                    "Invalid personal trade action by Player#{}: P2P trades not implemented",
-                    current_player
-                );
-                if let Some(flow) = self.record_invalid_action("personal_trade") {
-                    return flow;
+            RegularAction::OfferPersonalTrade(offer) => {
+                log::trace!("Player offering personal trade: {:?}", offer);
+                if let Err(err) = self.execute_personal_trade_offer(current_player, offer) {
+                    log::warn!(
+                        "Invalid personal trade by Player#{}: offer={:?}, reason={}",
+                        current_player,
+                        offer,
+                        err
+                    );
+                    if let Some(flow) = self.record_invalid_action("personal_trade") {
+                        return flow;
+                    }
                 }
                 TurnFlow::Continue
             }
@@ -868,6 +907,95 @@ impl GameController {
         }
 
         None
+    }
+
+    fn execute_personal_trade_offer(
+        &mut self,
+        from: PlayerId,
+        offer: PersonalTradeOffer,
+    ) -> Result<(), PersonalTradeError> {
+        let n_players = self.players.len();
+        if offer.peer_id >= n_players {
+            return Err(PersonalTradeError::PeerOutOfRange);
+        }
+        if offer.peer_id == from {
+            return Err(PersonalTradeError::SelfPeer);
+        }
+        if offer.give.is_empty() || offer.take.is_empty() {
+            return Err(PersonalTradeError::EmptySide);
+        }
+        if !self.game.players.get(from).resources().has_enough(&offer.give) {
+            return Err(PersonalTradeError::FromShort);
+        }
+        if self.turn_offers.len() >= PERSONAL_TRADE_OFFERS_PER_TURN_CAP {
+            return Err(PersonalTradeError::TurnCap);
+        }
+        if self.turn_offers.iter().any(|o| *o == offer) {
+            return Err(PersonalTradeError::Duplicate);
+        }
+        self.turn_offers.push(offer);
+
+        self.notify_observers(&GameEvent::PersonalTradeOffered {
+            from,
+            to: offer.peer_id,
+            give: offer.give,
+            take: offer.take,
+        });
+
+        let answer = self.request_trade_answer(offer.peer_id);
+        let accepted = matches!(answer, action::TradeAnswer::Accept);
+        self.notify_observers(&GameEvent::PersonalTradeAnswered {
+            from,
+            to: offer.peer_id,
+            accepted,
+        });
+
+        if !accepted {
+            return Ok(());
+        }
+
+        if !self
+            .game
+            .players
+            .get(offer.peer_id)
+            .resources()
+            .has_enough(&offer.take)
+        {
+            log::warn!(
+                "Player#{} accepted but lacks {:?}; treating as silent decline",
+                offer.peer_id,
+                offer.take,
+            );
+            return Ok(());
+        }
+
+        match self
+            .game
+            .execute_personal_trade(from, offer.peer_id, offer.give, offer.take)
+        {
+            Ok(()) => {
+                self.notify_observers(&GameEvent::PersonalTradeExecuted {
+                    from,
+                    to: offer.peer_id,
+                    give: offer.give,
+                    take: offer.take,
+                });
+                Ok(())
+            }
+            Err(err) => {
+                log::error!(
+                    "Personal trade execution failed unexpectedly: {:?}; offer={:?}",
+                    err,
+                    offer
+                );
+                Err(PersonalTradeError::TransferFailed)
+            }
+        }
+    }
+
+    fn request_trade_answer(&mut self, player_id: PlayerId) -> action::TradeAnswer {
+        log::trace!("Requesting trade answer from player {}", player_id);
+        self.request_dispatch::<action::TradeAnswer>(player_id)
     }
 
     fn execute_trade_with_bank(

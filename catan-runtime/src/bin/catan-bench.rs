@@ -57,7 +57,7 @@ struct ResultCounts {
     interruptions: u64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
 struct Totals {
     turns_started: u64,
     turns_ended: u64,
@@ -72,6 +72,10 @@ struct Totals {
     player_discards: u64,
     robber_moves: u64,
     action_rejections: u64,
+    personal_trade_offers: u64,
+    personal_trade_accepts: u64,
+    personal_trade_declines: u64,
+    personal_trade_executions: u64,
 }
 
 impl Totals {
@@ -89,6 +93,10 @@ impl Totals {
         self.player_discards += stats.player_discards;
         self.robber_moves += stats.robber_moves;
         self.action_rejections += stats.action_rejections;
+        self.personal_trade_offers += stats.personal_trade_offers;
+        self.personal_trade_accepts += stats.personal_trade_accepts;
+        self.personal_trade_declines += stats.personal_trade_declines;
+        self.personal_trade_executions += stats.personal_trade_executions;
     }
 }
 
@@ -513,23 +521,26 @@ mod tests {
         let outcome = run_one_game(&config, 0, None).unwrap();
 
         assert!(matches!(outcome.result, GameResult::Win(_)));
-        assert_eq!(outcome.stats.turns_started, 108);
-        assert_eq!(outcome.stats.turns_ended, 107);
-        assert_eq!(outcome.stats.decision_requests, 374);
-        assert_eq!(outcome.stats.regular_actions, 221);
-        assert_eq!(outcome.stats.builds, 51);
-        assert_eq!(outcome.stats.bank_trades, 39);
-        assert_eq!(outcome.stats.dev_cards_bought, 24);
-        assert_eq!(outcome.stats.dev_cards_used, 18);
-        assert_eq!(outcome.stats.dice_rolls, 107);
-        assert_eq!(outcome.stats.resources_distributed, 94);
-        assert_eq!(outcome.stats.player_discards, 2);
-        assert_eq!(outcome.stats.robber_moves, 27);
+        assert_eq!(outcome.stats.turns_started, 76);
+        assert_eq!(outcome.stats.turns_ended, 75);
+        assert_eq!(outcome.stats.decision_requests, 345);
+        assert_eq!(outcome.stats.regular_actions, 192);
+        assert_eq!(outcome.stats.builds, 30);
+        assert_eq!(outcome.stats.bank_trades, 24);
+        assert_eq!(outcome.stats.dev_cards_bought, 16);
+        assert_eq!(outcome.stats.dev_cards_used, 11);
+        assert_eq!(outcome.stats.dice_rolls, 76);
+        assert_eq!(outcome.stats.resources_distributed, 68);
+        assert_eq!(outcome.stats.player_discards, 3);
+        assert_eq!(outcome.stats.robber_moves, 16);
         assert_eq!(outcome.stats.action_rejections, 0);
+        assert_eq!(outcome.stats.personal_trade_offers, 47);
+        assert_eq!(outcome.stats.personal_trade_accepts, 4);
+        assert_eq!(outcome.stats.personal_trade_declines, 43);
+        assert_eq!(outcome.stats.personal_trade_executions, 4);
     }
 
     #[test]
-    #[ignore = "larger deterministic benchmark guard; run before behavior-sensitive refactors"]
     fn greedy_brawl_seed_batch_keeps_golden_summary() {
         let config = greedy_brawl_config();
         let mut totals = Totals::default();
@@ -548,23 +559,31 @@ mod tests {
         assert_eq!(result_counts.wins, 5);
         assert_eq!(result_counts.limits, 0);
         assert_eq!(result_counts.interruptions, 0);
-        assert_eq!(totals.turns_started, 453);
-        assert_eq!(totals.turns_ended, 448);
-        assert_eq!(totals.decision_requests, 1590);
-        assert_eq!(totals.regular_actions, 909);
-        assert_eq!(totals.builds, 200);
-        assert_eq!(totals.bank_trades, 165);
-        assert_eq!(totals.dev_cards_bought, 96);
-        assert_eq!(totals.dev_cards_used, 74);
-        assert_eq!(totals.dice_rolls, 452);
-        assert_eq!(totals.resources_distributed, 386);
-        assert_eq!(totals.player_discards, 26);
-        assert_eq!(totals.robber_moves, 122);
-        assert_eq!(totals.action_rejections, 0);
+        assert_eq!(
+            totals,
+            Totals {
+                turns_started: 458,
+                turns_ended: 453,
+                decision_requests: 2201,
+                regular_actions: 1211,
+                builds: 203,
+                bank_trades: 163,
+                dev_cards_bought: 93,
+                dev_cards_used: 71,
+                dice_rolls: 457,
+                resources_distributed: 388,
+                player_discards: 28,
+                robber_moves: 123,
+                action_rejections: 0,
+                personal_trade_offers: 299,
+                personal_trade_accepts: 18,
+                personal_trade_declines: 281,
+                personal_trade_executions: 18,
+            }
+        );
     }
 
     #[test]
-    #[ignore = "100-game deterministic macro guard; run before major optimization stages"]
     fn greedy_brawl_hundred_game_batch_keeps_golden_summary() {
         let config = greedy_brawl_config();
         let mut totals = Totals::default();
@@ -583,18 +602,27 @@ mod tests {
         assert_eq!(result_counts.wins, 100);
         assert_eq!(result_counts.limits, 0);
         assert_eq!(result_counts.interruptions, 0);
-        assert_eq!(totals.turns_started, 9597);
-        assert_eq!(totals.turns_ended, 9497);
-        assert_eq!(totals.decision_requests, 32798);
-        assert_eq!(totals.regular_actions, 18335);
-        assert_eq!(totals.builds, 4005);
-        assert_eq!(totals.bank_trades, 3046);
-        assert_eq!(totals.dev_cards_bought, 1787);
-        assert_eq!(totals.dev_cards_used, 1335);
-        assert_eq!(totals.dice_rolls, 9573);
-        assert_eq!(totals.resources_distributed, 7987);
-        assert_eq!(totals.player_discards, 472);
-        assert_eq!(totals.robber_moves, 2542);
-        assert_eq!(totals.action_rejections, 0);
+        assert_eq!(
+            totals,
+            Totals {
+                turns_started: 8930,
+                turns_ended: 8830,
+                decision_requests: 42543,
+                regular_actions: 23167,
+                builds: 3966,
+                bank_trades: 2603,
+                dev_cards_bought: 1802,
+                dev_cards_used: 1338,
+                dice_rolls: 8908,
+                resources_distributed: 7447,
+                player_discards: 354,
+                robber_moves: 2410,
+                action_rejections: 0,
+                personal_trade_offers: 5966,
+                personal_trade_accepts: 361,
+                personal_trade_declines: 5605,
+                personal_trade_executions: 361,
+            }
+        );
     }
 }

@@ -122,6 +122,38 @@ impl GameState {
         self.bank_resource_exchange(player_id, trade.to_bank(), trade.from_bank())
     }
 
+    pub fn execute_personal_trade(
+        &mut self,
+        from: PlayerId,
+        to: PlayerId,
+        give: ResourceCollection,
+        take: ResourceCollection,
+    ) -> Result<(), ResourceCollectionError> {
+        if !self.players.get(from).resources().has_enough(&give) {
+            return Err(ResourceCollectionError::InsufficientResources {
+                available: *self.players.get(from).resources(),
+                required: give,
+            });
+        }
+        if !self.players.get(to).resources().has_enough(&take) {
+            return Err(ResourceCollectionError::InsufficientResources {
+                available: *self.players.get(to).resources(),
+                required: take,
+            });
+        }
+        self.players
+            .get_mut(from)
+            .resources()
+            .subtract_in_place(&give)?;
+        self.players
+            .get_mut(to)
+            .resources()
+            .subtract_in_place(&take)?;
+        *self.players.get_mut(from).resources() += &take;
+        *self.players.get_mut(to).resources() += &give;
+        Ok(())
+    }
+
     pub fn build(&mut self, player_id: PlayerId, build: Build) -> Result<(), BuildActionError> {
         use Build::*;
         use EstablishmentType::*;

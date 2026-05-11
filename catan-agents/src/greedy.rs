@@ -11,15 +11,15 @@ use catan_core::{
     gameplay::{
         constants,
         game::{
-            event::PlayerNotification,
-            view::{CountingMode, PlayerDecisionContext},
+            event::{GameEvent, PlayerNotification},
+            view::{CountingMode, PlayerDecisionContext, PlayerNotificationContext, PublicPlayerResources},
         },
         primitives::{
             Tile,
             build::Build,
             player::PlayerId,
             resource::{Resource, ResourceCollection},
-            trade::BankTrade,
+            trade::{BankTrade, PersonalTradeOffer},
         },
     },
     topology::{Hex, Intersection},
@@ -31,6 +31,14 @@ use crate::{lazy, legal};
 pub struct GreedyAgent {
     id: PlayerId,
     first_initial_resources: Option<BTreeSet<Resource>>,
+    trade_offered_this_turn: bool,
+    pending_incoming_offer: Option<PendingOffer>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PendingOffer {
+    pub give: ResourceCollection,
+    pub take: ResourceCollection,
 }
 
 impl GreedyAgent {
@@ -38,11 +46,38 @@ impl GreedyAgent {
         Self {
             id,
             first_initial_resources: None,
+            trade_offered_this_turn: false,
+            pending_incoming_offer: None,
         }
     }
 }
 
-impl PlayerNotification for GreedyAgent {}
+impl PlayerNotification for GreedyAgent {
+    fn on_event(&mut self, event: &GameEvent, _context: PlayerNotificationContext<'_>) {
+        match event {
+            GameEvent::TurnStarted { player_id, .. } if *player_id == self.id => {
+                self.trade_offered_this_turn = false;
+            }
+            GameEvent::PersonalTradeOffered {
+                from, to, give, take,
+            } => {
+                if *from == self.id {
+                    self.trade_offered_this_turn = true;
+                }
+                if *to == self.id {
+                    self.pending_incoming_offer = Some(PendingOffer {
+                        give: *give,
+                        take: *take,
+                    });
+                }
+            }
+            GameEvent::PersonalTradeAnswered { to, .. } if *to == self.id => {
+                self.pending_incoming_offer = None;
+            }
+            _ => {}
+        }
+    }
+}
 
 impl PlayerRuntime for GreedyAgent {
     fn player_id(&self) -> PlayerId {
@@ -66,7 +101,7 @@ impl PlayerRuntime for GreedyAgent {
     }
 
     fn after_dice_action(&mut self, context: PlayerDecisionContext<'_>) -> PostDiceAction {
-        greedy_after_dice_action(context, self.id)
+        greedy_after_dice_action(context, self.id, self.trade_offered_this_turn)
     }
 
     fn after_dev_card_action(&mut self, _context: PlayerDecisionContext<'_>) -> PostDevCardAction {
@@ -74,7 +109,7 @@ impl PlayerRuntime for GreedyAgent {
     }
 
     fn regular_action(&mut self, context: PlayerDecisionContext<'_>) -> RegularAction {
-        greedy_regular_action(&context, self.id)
+        greedy_regular_action(&context, self.id, self.trade_offered_this_turn)
     }
 
     fn move_robbers(&mut self, context: PlayerDecisionContext<'_>) -> MoveRobbersAction {
@@ -89,8 +124,8 @@ impl PlayerRuntime for GreedyAgent {
         greedy_choose_player_to_rob(context, robber_pos)
     }
 
-    fn answer_trade(&mut self, _context: PlayerDecisionContext<'_>) -> TradeAnswer {
-        TradeAnswer::Decline
+    fn answer_trade(&mut self, context: PlayerDecisionContext<'_>) -> TradeAnswer {
+        greedy_answer_trade(&context, self.id, self.pending_incoming_offer)
     }
 
     fn drop_half(&mut self, context: PlayerDecisionContext<'_>) -> DropHalfAction {
@@ -154,17 +189,23 @@ pub fn most_occupied_producing_tile(context: PlayerDecisionContext<'_>) -> Hex {
 pub fn greedy_after_dice_action(
     context: PlayerDecisionContext<'_>,
     player_id: PlayerId,
+    trade_offered_this_turn: bool,
 ) -> PostDiceAction {
     if let Some(usage) = legal::first_legal_dev_card_usage(&context) {
         PostDiceAction::UseDevCard(usage)
     } else {
-        PostDiceAction::RegularAction(greedy_regular_action(&context, player_id))
+        PostDiceAction::RegularAction(greedy_regular_action(
+            &context,
+            player_id,
+            trade_offered_this_turn,
+        ))
     }
 }
 
 pub fn greedy_regular_action(
     context: &PlayerDecisionContext<'_>,
     player_id: PlayerId,
+    trade_offered_this_turn: bool,
 ) -> RegularAction {
     if let Some(build) = best_city_build(context, player_id) {
         return RegularAction::Build(build);
@@ -181,7 +222,90 @@ pub fn greedy_regular_action(
     if let Some(trade) = best_bank_trade(context, player_id) {
         return RegularAction::TradeWithBank(trade);
     }
+    if !trade_offered_this_turn
+        && let Some(offer) = best_personal_trade_offer(context, player_id)
+    {
+        return RegularAction::OfferPersonalTrade(offer);
+    }
     RegularAction::EndMove
+}
+
+pub fn greedy_answer_trade(
+    context: &PlayerDecisionContext<'_>,
+    player_id: PlayerId,
+    pending: Option<PendingOffer>,
+) -> TradeAnswer {
+    let Some(offer) = pending else {
+        return TradeAnswer::Decline;
+    };
+    // From peer's perspective: peer gives `take` and receives `give`.
+    let resources = context.private.resources;
+    let Some(after_give) = resources.checked_sub(&offer.take) else {
+        return TradeAnswer::Decline;
+    };
+    let after = after_give + &offer.give;
+
+    let current = next_objective_score_for_resources(context, player_id, resources);
+    let future = next_objective_score_for_resources(context, player_id, &after);
+    if future > current {
+        TradeAnswer::Accept
+    } else {
+        TradeAnswer::Decline
+    }
+}
+
+fn best_personal_trade_offer(
+    context: &PlayerDecisionContext<'_>,
+    player_id: PlayerId,
+) -> Option<PersonalTradeOffer> {
+    let resources = context.private.resources;
+    let current = next_objective_score_for_resources(context, player_id, resources);
+
+    let mut best: Option<(PersonalTradeOffer, (u8, usize))> = None;
+
+    for give_res in Resource::iter().filter(|r| resources[*r] > 0) {
+        for take_res in Resource::iter().filter(|r| *r != give_res) {
+            let mut give = ResourceCollection::default();
+            give[give_res] = 1;
+            let mut take = ResourceCollection::default();
+            take[take_res] = 1;
+
+            let Some(after_give) = resources.checked_sub(&give) else {
+                continue;
+            };
+            let after = after_give + &take;
+            let score = next_objective_score_for_resources(context, player_id, &after);
+            if score <= current {
+                continue;
+            }
+
+            for peer_id in 0..context.public.players.len() {
+                if peer_id == player_id {
+                    continue;
+                }
+                let peer_has = match &context.public.players[peer_id].resources {
+                    PublicPlayerResources::Total(n) => *n > 0,
+                    PublicPlayerResources::Exact(r) => r[take_res] > 0,
+                };
+                if !peer_has {
+                    continue;
+                }
+                let offer = PersonalTradeOffer {
+                    give,
+                    take,
+                    peer_id,
+                };
+                let improvement = (offer, score);
+                match best.as_ref() {
+                    Some((_, best_score)) if *best_score >= score => {}
+                    _ => best = Some(improvement),
+                }
+                break;
+            }
+        }
+    }
+
+    best.map(|(offer, _)| offer)
 }
 
 pub fn greedy_init_action(context: PlayerDecisionContext<'_>, _player_id: PlayerId) -> InitAction {

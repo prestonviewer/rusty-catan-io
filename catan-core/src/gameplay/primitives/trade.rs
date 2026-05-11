@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::player::PlayerId;
 use super::resource::{Resource, ResourceCollection};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PersonalTradeOffer {
     pub give: ResourceCollection,
     pub take: ResourceCollection,

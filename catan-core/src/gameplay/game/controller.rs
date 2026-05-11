@@ -165,7 +165,7 @@ pub struct GameController {
     max_invalid_actions: Option<u64>,
     stats: GameRunStats,
     random: GameRandom,
-    turn_offers: Vec<PersonalTradeOffer>,
+    turn_offers: smallvec::SmallVec<[PersonalTradeOffer; PERSONAL_TRADE_OFFERS_PER_TURN_CAP]>,
 }
 
 impl GameController {
@@ -192,7 +192,7 @@ impl GameController {
             max_invalid_actions: Some(DEFAULT_MAX_INVALID_ACTIONS),
             stats: GameRunStats::default(),
             random: GameRandom::default(),
-            turn_offers: Vec::new(),
+            turn_offers: smallvec::SmallVec::new(),
         }
     }
 

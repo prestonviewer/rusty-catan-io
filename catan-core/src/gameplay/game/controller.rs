@@ -165,7 +165,37 @@ pub struct GameController {
     max_invalid_actions: Option<u64>,
     stats: GameRunStats,
     random: GameRandom,
-    turn_offers: Vec<PersonalTradeOffer>,
+    turn_offers: FixedTurnOffers,
+}
+
+#[derive(Debug, Default)]
+struct FixedTurnOffers {
+    items: [Option<PersonalTradeOffer>; PERSONAL_TRADE_OFFERS_PER_TURN_CAP],
+    len: usize,
+}
+
+impl FixedTurnOffers {
+    fn clear(&mut self) {
+        for slot in &mut self.items[..self.len] {
+            *slot = None;
+        }
+        self.len = 0;
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn contains(&self, offer: &PersonalTradeOffer) -> bool {
+        self.items[..self.len]
+            .iter()
+            .any(|slot| slot.as_ref() == Some(offer))
+    }
+
+    fn push(&mut self, offer: PersonalTradeOffer) {
+        self.items[self.len] = Some(offer);
+        self.len += 1;
+    }
 }
 
 impl GameController {
@@ -192,7 +222,7 @@ impl GameController {
             max_invalid_actions: Some(DEFAULT_MAX_INVALID_ACTIONS),
             stats: GameRunStats::default(),
             random: GameRandom::default(),
-            turn_offers: Vec::new(),
+            turn_offers: FixedTurnOffers::default(),
         }
     }
 
@@ -930,7 +960,7 @@ impl GameController {
         if self.turn_offers.len() >= PERSONAL_TRADE_OFFERS_PER_TURN_CAP {
             return Err(PersonalTradeError::TurnCap);
         }
-        if self.turn_offers.iter().any(|o| *o == offer) {
+        if self.turn_offers.contains(&offer) {
             return Err(PersonalTradeError::Duplicate);
         }
         self.turn_offers.push(offer);

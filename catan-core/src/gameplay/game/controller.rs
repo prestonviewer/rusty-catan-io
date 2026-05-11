@@ -165,7 +165,7 @@ pub struct GameController {
     max_invalid_actions: Option<u64>,
     stats: GameRunStats,
     random: GameRandom,
-    turn_offers: Vec<PersonalTradeOffer>,
+    turn_offers: std::collections::HashSet<PersonalTradeOffer>,
 }
 
 impl GameController {
@@ -192,7 +192,7 @@ impl GameController {
             max_invalid_actions: Some(DEFAULT_MAX_INVALID_ACTIONS),
             stats: GameRunStats::default(),
             random: GameRandom::default(),
-            turn_offers: Vec::new(),
+            turn_offers: std::collections::HashSet::new(),
         }
     }
 
@@ -930,10 +930,9 @@ impl GameController {
         if self.turn_offers.len() >= PERSONAL_TRADE_OFFERS_PER_TURN_CAP {
             return Err(PersonalTradeError::TurnCap);
         }
-        if self.turn_offers.iter().any(|o| *o == offer) {
+        if !self.turn_offers.insert(offer) {
             return Err(PersonalTradeError::Duplicate);
         }
-        self.turn_offers.push(offer);
 
         self.notify_observers(&GameEvent::PersonalTradeOffered {
             from,

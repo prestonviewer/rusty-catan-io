@@ -165,7 +165,24 @@ pub struct GameController {
     max_invalid_actions: Option<u64>,
     stats: GameRunStats,
     random: GameRandom,
-    turn_offers: Vec<PersonalTradeOffer>,
+    turn_offers: Vec<u64>,
+}
+
+#[inline]
+fn encode_offer(offer: &PersonalTradeOffer) -> u64 {
+    // 5 bits per resource × 5 = 25 bits each side + 4 bits peer = 54 bits.
+    let g = offer.give;
+    let t = offer.take;
+    let pack = |a: u16, b: u16, c: u16, d: u16, e: u16| -> u64 {
+        ((a as u64) & 0x1F)
+            | (((b as u64) & 0x1F) << 5)
+            | (((c as u64) & 0x1F) << 10)
+            | (((d as u64) & 0x1F) << 15)
+            | (((e as u64) & 0x1F) << 20)
+    };
+    let g_bits = pack(g.brick, g.wood, g.wheat, g.sheep, g.ore);
+    let t_bits = pack(t.brick, t.wood, t.wheat, t.sheep, t.ore);
+    g_bits | (t_bits << 25) | (((offer.peer_id as u64) & 0xF) << 50)
 }
 
 impl GameController {
@@ -930,10 +947,11 @@ impl GameController {
         if self.turn_offers.len() >= PERSONAL_TRADE_OFFERS_PER_TURN_CAP {
             return Err(PersonalTradeError::TurnCap);
         }
-        if self.turn_offers.iter().any(|o| *o == offer) {
+        let key = encode_offer(&offer);
+        if self.turn_offers.iter().any(|k| *k == key) {
             return Err(PersonalTradeError::Duplicate);
         }
-        self.turn_offers.push(offer);
+        self.turn_offers.push(key);
 
         self.notify_observers(&GameEvent::PersonalTradeOffered {
             from,
